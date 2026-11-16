@@ -161,6 +161,13 @@
         <circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" />
       </svg>
     );
+    const IUserPlus = ({ size = 13 }) => (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" />
+        <line x1="19" x2="19" y1="8" y2="14" /><line x1="22" x2="16" y1="11" y2="11" />
+      </svg>
+    );
 
     function App() {
       const roster = useMemo(() => ROSTER.map((p, i) => ({ ...p, id: i })), []);
@@ -168,6 +175,7 @@
 
       const [present, setPresent] = useState(() => new Set());
       const [late, setLate] = useState(() => new Set());
+      const [guestCounts, setGuestCounts] = useState({}); // 호스트 id -> 데려오는 용병 수
       const [pasteOpen, setPasteOpen] = useState(false);
       const [pasteText, setPasteText] = useState("");
       const [pasteResult, setPasteResult] = useState(null);
@@ -182,14 +190,37 @@
       );
       const presentSorted = useMemo(() => [...attendees].sort(byName), [attendees]);
       const lateCount = attendees.reduce((s, p) => s + (p.late ? 1 : 0), 0);
-      const enough = attendees.length >= Math.max(2, numTeams);
 
-      // 결과 초기화 & 지각 표시는 참석자 안에서만 유지
-      useEffect(() => { setTeams(null); }, [present, late, numTeams]);
+      // 용병: 명단에 없는 손님. 실력은 중(3)으로 중립 처리, "○○의 용병"으로 표시
+      const guestTotal = useMemo(() => Object.values(guestCounts).reduce((s, c) => s + c, 0), [guestCounts]);
+      const guestPlayers = useMemo(() => {
+        const out = [];
+        Object.entries(guestCounts).forEach(([hid, cnt]) => {
+          const host = roster.find((p) => String(p.id) === String(hid));
+          if (!host || cnt < 1) return;
+          for (let k = 0; k < cnt; k++) {
+            out.push({ id: "g-" + hid + "-" + k, name: host.name + "의 용병" + (cnt > 1 ? " " + (k + 1) : ""), tier: 3, guest: true, late: false });
+          }
+        });
+        return out;
+      }, [guestCounts, roster]);
+      const allAttendees = useMemo(() => [...attendees, ...guestPlayers], [attendees, guestPlayers]);
+      const enough = allAttendees.length >= Math.max(2, numTeams);
+
+      // 결과 초기화 & 지각·용병 표시는 참석자 안에서만 유지
+      useEffect(() => { setTeams(null); }, [present, late, numTeams, guestCounts]);
       useEffect(() => {
         setLate((prev) => {
           const f = new Set([...prev].filter((id) => present.has(id)));
           return f.size === prev.size ? prev : f;
+        });
+        setGuestCounts((prev) => {
+          const next = {};
+          let changed = false;
+          Object.entries(prev).forEach(([hid, cnt]) => {
+            if (present.has(Number(hid))) next[hid] = cnt; else changed = true;
+          });
+          return changed ? next : prev;
         });
       }, [present]);
 
@@ -198,7 +229,9 @@
       const toggleLate = (id) =>
         setLate((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
       const allOn = () => setPresent(new Set(roster.map((p) => p.id)));
-      const allOff = () => { setPresent(new Set()); setLate(new Set()); };
+      const allOff = () => { setPresent(new Set()); setLate(new Set()); setGuestCounts({}); };
+      const addGuest = (id) => setGuestCounts((g) => ({ ...g, [id]: (g[id] || 0) + 1 }));
+      const clearGuest = (id) => setGuestCounts((g) => { const n = { ...g }; delete n[id]; return n; });
       const applyPaste = () => {
         const norm = (s) => s.replace(/\s+/g, "").toLowerCase();
         const map = new Map(roster.map((p) => [norm(p.name), p.id]));
@@ -212,11 +245,12 @@
         setPresent(matched);
         setPasteResult({ matched: matched.size, unmatched });
       };
-      const make = () => { if (enough) setTeams(spreadLate(buildTeams(attendees, numTeams))); };
+      const make = () => { if (enough) setTeams(spreadLate(buildTeams(allAttendees, numTeams))); };
 
       const shareText = useMemo(() => {
         if (!teams) return "";
-        const head = `⚽ 오늘의 풋살 팀 (${teams.length}팀 · ${attendees.length}명)\n\n`;
+        const total = teams.reduce((s, t) => s + t.length, 0);
+        const head = `⚽ 오늘의 풋살 팀 (${teams.length}팀 · ${total}명)\n\n`;
         return head + teams.map((t, i) => {
           const names = t.slice().sort(byName);
           const tag = lateOf(t) > 0 ? `  ※ 지각 ${lateOf(t)}명` : "";
@@ -241,7 +275,7 @@
                 <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-400">TEAM MAKER</div>
                 <h1 className="text-2xl font-bold tracking-tight">풋살 팀 짜기</h1>
               </div>
-              <div className="text-right font-mono text-xs text-zinc-400">참석 {attendees.length} / {roster.length}</div>
+              <div className="text-right font-mono text-xs text-zinc-400">참석 {attendees.length} / {roster.length}{guestTotal > 0 ? " · 용병 " + guestTotal : ""}</div>
             </header>
 
             {/* 카톡 명단 붙여넣기 */}
@@ -324,6 +358,38 @@
               </section>
             )}
 
+            {/* 용병 지정 */}
+            {attendees.length > 0 && (
+              <section className="mt-4 rounded-2xl bg-white p-4 ring-1 ring-zinc-200">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-400">용병 데려오는 사람</span>
+                  <span className="font-mono text-xs text-zinc-400">용병 {guestTotal}명</span>
+                </div>
+                <p className="mt-1 text-xs text-zinc-400">용병을 데려오는 사람을 누르세요. 여러 번 누르면 데려오는 인원이 늘어납니다. ✕로 취소.</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {presentSorted.map((p) => {
+                    const cnt = guestCounts[p.id] || 0;
+                    return (
+                      <span key={p.id}
+                        className={"flex items-center gap-1 rounded-full py-1.5 pl-3 text-sm ring-1 transition " +
+                          (cnt > 0 ? "bg-indigo-100 text-indigo-800 ring-indigo-300 pr-1.5" : "bg-zinc-50 text-zinc-500 ring-zinc-200 hover:ring-zinc-300 pr-3")}>
+                        <button onClick={() => addGuest(p.id)} className="flex items-center gap-1">
+                          {cnt > 0 && <IUserPlus size={13} />}
+                          <span>{p.name}{cnt > 0 ? " +" + cnt : ""}</span>
+                        </button>
+                        {cnt > 0 && (
+                          <button onClick={() => clearGuest(p.id)} aria-label="취소"
+                            className="flex h-5 w-5 items-center justify-center rounded-full text-indigo-500 hover:bg-indigo-200">
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+                          </button>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
             {/* 팀 수 + 팀 짜기 */}
             <section className="mt-4 rounded-2xl bg-white p-4 ring-1 ring-zinc-200">
               <div className="flex items-center justify-between">
@@ -339,7 +405,7 @@
               </div>
               {!enough && (
                 <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700 ring-1 ring-amber-200">
-                  참석자를 {Math.max(2, numTeams)}명 이상 선택하면 팀을 짤 수 있어요.
+                  인원을 {Math.max(2, numTeams)}명 이상(참석+용병) 맞추면 팀을 짤 수 있어요.
                 </p>
               )}
               <button onClick={make} disabled={!enough}
@@ -367,7 +433,8 @@
                           {names.map((p) => (
                             <li key={p.id} className="flex items-center gap-1.5 px-4 py-2 text-sm">
                               {p.late && <span className="text-amber-500"><IClock size={13} /></span>}
-                              <span>{p.name}</span>
+                              {p.guest && <span className="text-indigo-500"><IUserPlus size={13} /></span>}
+                              <span className={p.guest ? "text-indigo-700" : ""}>{p.name}</span>
                             </li>
                           ))}
                         </ul>
