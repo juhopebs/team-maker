@@ -112,25 +112,31 @@
       return sizes;
     }
 
-    // 비용: 인당 평균 편차(주 목표) + 지각 쏠림(강한 제약) + 상위권 쏠림(아주 작은 보조)
+    // 비용: 등급 구성 균형(주 목표) + 인당 평균 편차(보조) + 지각 쏠림(강한 제약)
     function teamsCost(teams) {
       const n = teams.length;
+      // 주: 각 등급(상~하)이 팀마다 비슷한 수가 되도록 (쏠림 방지)
+      let comp = 0;
+      TIER_ORDER.forEach((t) => {
+        const c = teams.map((tm) => tm.filter((p) => p.tier === t).length);
+        comp += Math.max(...c) - Math.min(...c);
+      });
+      // 보조: 인당 평균 편차
       const avgs = teams.map(teamAvg);
-      const spread = Math.max(...avgs) - Math.min(...avgs);
+      const avgSpread = Math.max(...avgs) - Math.min(...avgs);
+      // 제약: 지각 쏠림(2명 이상이면 서로 다른 팀)
       const L = teams.reduce((s, t) => s + lateOf(t), 0);
       const cap = Math.ceil(L / n);
       let lp = 0;
       teams.forEach((t) => { lp += Math.max(0, lateOf(t) - cap); });
-      const strong = teams.map((t) => t.filter((p) => p.tier <= 2).length);
-      const strongSpread = Math.max(...strong) - Math.min(...strong);
-      return spread + lp * 10 + strongSpread * 0.001;
+      return comp + avgSpread * 0.3 + lp * 100;
     }
 
     // 인당 평균이 가장 평평해지도록 배분 (랜덤 재시작 + 국소 교환). 매번 다른 결과.
     function buildTeams(attendees, n) {
       const total = attendees.length;
       let best = null, bestCost = Infinity;
-      const RESTARTS = 60, ITERS = 500;
+      const RESTARTS = 80, ITERS = 700;
       for (let r = 0; r < RESTARTS; r++) {
         const sizes = sizesFor(total, n);
         const pool = shuffle(attendees);
