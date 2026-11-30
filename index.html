@@ -98,11 +98,6 @@
       if (!res.ok && !data) throw new Error("network");
       return data || { ok: true };
     }
-    async function apiLoad() {
-      const res = await fetch(SHEET_API);
-      const data = JSON.parse(await res.text());
-      return (data && data.records) || [];
-    }
 
     // 등급별로 섞은 뒤 스네이크 순서로 배분 → 팀마다 실력 고르게, 매번 다르게
     function buildTeams(attendees, n) {
@@ -206,11 +201,9 @@
       const [teams, setTeams] = useState(null);
       const [copied, setCopied] = useState(false);
       const [showText, setShowText] = useState(false);
-      const [view, setView] = useState("make");
       const [saveDate, setSaveDate] = useState(todayStr());
       const [saveState, setSaveState] = useState("idle"); // idle|saving|saved|error
       const [saveMsg, setSaveMsg] = useState("");
-      const [stats, setStats] = useState(null);
 
       const attendees = useMemo(
         () => roster.filter((p) => present.has(p.id)).map((p) => ({ ...p, late: late.has(p.id) })),
@@ -307,30 +300,6 @@
           setSaveMsg("저장 실패 — 인터넷 확인 후 다시 시도하세요");
         }
       };
-      const loadStats = async () => {
-        setStats({ loading: true });
-        try { setStats({ loading: false, records: await apiLoad() }); }
-        catch (e) { setStats({ loading: false, error: true }); }
-      };
-      const statRows = useMemo(() => {
-        if (!stats || !stats.records) return null;
-        const dates = new Set(); const cnt = {};
-        stats.records.forEach((r) => {
-          if (!r.date || !r.name) return;
-          dates.add(r.date);
-          (cnt[r.name] = cnt[r.name] || new Set()).add(r.date);
-        });
-        const M = dates.size;
-        const names = new Set(roster.map((p) => p.name));
-        Object.keys(cnt).forEach((n) => names.add(n));
-        const rows = [...names].map((name) => {
-          const c = cnt[name] ? cnt[name].size : 0;
-          return { name, count: c, rate: M ? Math.round((c / M) * 100) : 0, inRoster: roster.some((p) => p.name === name) };
-        });
-        rows.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "ko"));
-        return { M, rows, dates: [...dates].sort() };
-      }, [stats, roster]);
-      useEffect(() => { if (view === "stats" && !stats) loadStats(); }, [view]);
       useEffect(() => { setSaveState("idle"); setSaveMsg(""); }, [present, late, guestCounts]);
 
       return (
@@ -344,17 +313,6 @@
               <div className="text-right font-mono text-xs text-zinc-400">참석 {attendees.length} / {roster.length}{guestTotal > 0 ? " · 용병 " + guestTotal : ""}</div>
             </header>
 
-            {/* 보기 전환 */}
-            <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-zinc-100 p-1">
-              {[["make", "팀 짜기"], ["stats", "연간 통계"]].map(([k, label]) => (
-                <button key={k} onClick={() => setView(k)}
-                  className={"rounded-lg py-2 text-sm font-medium transition " + (view === k ? "bg-white text-zinc-900 shadow-sm" : "text-zinc-500 hover:text-zinc-800")}>
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            {view === "make" && (<>
             {/* 카톡 명단 붙여넣기 */}
             <section className="rounded-2xl bg-white p-4 ring-1 ring-zinc-200">
               <button onClick={() => setPasteOpen((v) => !v)} className="flex w-full items-center justify-between">
@@ -555,41 +513,6 @@
 
             {attendees.length === 0 && !teams && (
               <p className="mt-6 text-center text-sm text-zinc-400">위에서 오늘 온 사람을 체크하세요.</p>
-            )}
-            </>)}
-
-            {/* 연간 통계 */}
-            {view === "stats" && (
-              <section className="rounded-2xl bg-white p-4 ring-1 ring-zinc-200">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-400">연간 참석률</span>
-                  <button onClick={loadStats} className="rounded-md bg-zinc-100 px-2.5 py-1 text-xs font-medium hover:bg-zinc-200">새로고침</button>
-                </div>
-                {(!stats || stats.loading) && <p className="mt-4 text-center text-sm text-zinc-400">불러오는 중…</p>}
-                {stats && stats.error && <p className="mt-4 text-center text-sm text-rose-500">불러오기 실패 — 인터넷 확인 후 새로고침</p>}
-                {statRows && !stats.loading && !stats.error && (
-                  statRows.M === 0 ? (
-                    <p className="mt-4 text-center text-sm text-zinc-400">아직 저장된 참석 기록이 없어요.<br />'팀 짜기' 화면에서 '오늘 참석 저장'을 눌러보세요.</p>
-                  ) : (
-                    <div className="mt-3">
-                      <p className="text-xs text-zinc-400">총 {statRows.M}회 모임 · {statRows.dates[0]} ~ {statRows.dates[statRows.dates.length - 1]}</p>
-                      <ul className="mt-3 space-y-1">
-                        {statRows.rows.map((r, i) => (
-                          <li key={r.name} className="flex items-center gap-2.5 py-1">
-                            <span className="w-5 shrink-0 text-right font-mono text-xs text-zinc-400">{i + 1}</span>
-                            <span className={"w-20 shrink-0 truncate text-sm " + (r.inRoster ? "" : "text-zinc-400")}>{r.name}</span>
-                            <div className="relative h-5 flex-1 overflow-hidden rounded bg-zinc-100">
-                              <div className="absolute inset-y-0 left-0 rounded bg-zinc-900" style={{ width: r.rate + "%" }}></div>
-                            </div>
-                            <span className="w-20 shrink-0 text-right font-mono text-xs text-zinc-500">{r.count}/{statRows.M} · {r.rate}%</span>
-                          </li>
-                        ))}
-                      </ul>
-                      <p className="mt-3 text-[11px] text-zinc-300">※ 시즌 중 이름을 바꾼 선수는 기록이 나뉠 수 있어요.</p>
-                    </div>
-                  )
-                )}
-              </section>
             )}
           </div>
         </div>
