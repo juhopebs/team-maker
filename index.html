@@ -99,56 +99,60 @@
       return data || { ok: true };
     }
 
-    // 등급별로 섞은 뒤 스네이크 순서로 배분 → 팀마다 실력 고르게, 매번 다르게
-    function buildTeams(attendees, n) {
-      const byTier = {};
-      TIER_ORDER.forEach((t) => (byTier[t] = []));
-      attendees.forEach((p) => (byTier[p.tier] || (byTier[p.tier] = [])).push(p));
-      const flat = TIER_ORDER.flatMap((t) => shuffle(byTier[t] || []));
-      const teams = Array.from({ length: n }, () => []);
-      const cycle = 2 * n;
-      const start = Math.floor(Math.random() * n);
-      flat.forEach((p, step) => {
-        const m = (start + step) % cycle;
-        const idx = m < n ? m : cycle - 1 - m;
-        teams[idx].push(p);
-      });
-      return teams;
+    // 점수: 상5 중상4 중3 중하2 하1 (용병은 중=3점)
+    const ptOf = (p) => 6 - p.tier;
+    const teamPts = (t) => t.reduce((s, p) => s + ptOf(p), 0);
+    const teamAvg = (t) => (t.length ? teamPts(t) / t.length : 0);
+
+    // 팀 인원수: 최대한 균등(차이 최대 1), 남는 +1은 랜덤 팀에
+    function sizesFor(total, n) {
+      const base = Math.floor(total / n), rem = total % n;
+      const sizes = Array(n).fill(base);
+      shuffle([...Array(n).keys()]).slice(0, rem).forEach((i) => sizes[i]++);
+      return sizes;
     }
 
-    // 지각자 분산: 같은 등급끼리 맞바꿔 등급 균형은 유지하면서
-    // 지각자를 팀당 최대 ceil(지각수/팀수)명으로 흩어놓는다.
-    function spreadLate(teams) {
+    // 비용: 인당 평균 편차(주 목표) + 지각 쏠림(강한 제약) + 상위권 쏠림(아주 작은 보조)
+    function teamsCost(teams) {
       const n = teams.length;
-      const total = teams.reduce((s, t) => s + lateOf(t), 0);
-      if (total < 2) return teams; // 1명 이하면 제약 불필요
-      const cap = Math.ceil(total / n);
-      let guard = 0;
-      while (guard++ < 300) {
-        let A = -1, best = cap;
-        teams.forEach((t, i) => { const c = lateOf(t); if (c > best) { best = c; A = i; } });
-        if (A === -1) break; // 모두 cap 이하 → 완료
-        let moved = false;
-        for (const sameTier of [true, false]) { // 같은 등급 교환 우선, 없으면 다른 등급
-          for (let B = 0; B < n && !moved; B++) {
-            if (B === A || lateOf(teams[B]) >= cap) continue;
-            for (let ai = 0; ai < teams[A].length && !moved; ai++) {
-              const la = teams[A][ai];
-              if (!la.late) continue;
-              const bi = teams[B].findIndex((p) => !p.late && (sameTier ? p.tier === la.tier : true));
-              if (bi !== -1) {
-                const tmp = teams[B][bi];
-                teams[B][bi] = la;
-                teams[A][ai] = tmp;
-                moved = true;
-              }
-            }
-          }
-          if (moved) break;
+      const avgs = teams.map(teamAvg);
+      const spread = Math.max(...avgs) - Math.min(...avgs);
+      const L = teams.reduce((s, t) => s + lateOf(t), 0);
+      const cap = Math.ceil(L / n);
+      let lp = 0;
+      teams.forEach((t) => { lp += Math.max(0, lateOf(t) - cap); });
+      const strong = teams.map((t) => t.filter((p) => p.tier <= 2).length);
+      const strongSpread = Math.max(...strong) - Math.min(...strong);
+      return spread + lp * 10 + strongSpread * 0.001;
+    }
+
+    // 인당 평균이 가장 평평해지도록 배분 (랜덤 재시작 + 국소 교환). 매번 다른 결과.
+    function buildTeams(attendees, n) {
+      const total = attendees.length;
+      let best = null, bestCost = Infinity;
+      const RESTARTS = 60, ITERS = 500;
+      for (let r = 0; r < RESTARTS; r++) {
+        const sizes = sizesFor(total, n);
+        const pool = shuffle(attendees);
+        const teams = [];
+        let k = 0;
+        for (let i = 0; i < n; i++) { teams.push(pool.slice(k, k + sizes[i])); k += sizes[i]; }
+        let c = teamsCost(teams);
+        for (let it = 0; it < ITERS && c > 1e-9; it++) {
+          const a = Math.floor(Math.random() * n);
+          const b = Math.floor(Math.random() * n);
+          if (a === b) continue;
+          const ia = Math.floor(Math.random() * teams[a].length);
+          const ib = Math.floor(Math.random() * teams[b].length);
+          const pa = teams[a][ia], pb = teams[b][ib];
+          teams[a][ia] = pb; teams[b][ib] = pa;              // 교환
+          const nc = teamsCost(teams);
+          if (nc <= c) c = nc;
+          else { teams[a][ia] = pa; teams[b][ib] = pb; }      // 되돌리기
         }
-        if (!moved) break; // 더 못 흩음(드묾) → 현재 상태 수용
+        if (c < bestCost - 1e-9) { bestCost = c; best = teams.map((t) => t.slice()); }
       }
-      return teams;
+      return best || Array.from({ length: n }, () => []);
     }
 
     /* 아이콘 (lucide 경로 인라인) */
@@ -266,7 +270,7 @@
         setPresent(matched);
         setPasteResult({ matched: matched.size, unmatched });
       };
-      const make = () => { if (enough) setTeams(spreadLate(buildTeams(allAttendees, numTeams))); };
+      const make = () => { if (enough) setTeams(buildTeams(allAttendees, numTeams)); };
 
       const shareText = useMemo(() => {
         if (!teams) return "";
