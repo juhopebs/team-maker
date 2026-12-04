@@ -72,6 +72,10 @@
       { name: "빨강", emoji: "🔴", bar: "bg-rose-500" },
     ];
     const TIER_ORDER = [1, 2, 3, 4, 5];
+    // 같은 팀 금지 조합 (둘 다 참석 시 서로 다른 팀으로 배치)
+    const APART_PAIRS = [
+      ["고준혁", "조남인"],
+    ];
 
     function shuffle(arr) {
       const a = arr.slice();
@@ -135,7 +139,16 @@
       const cap = Math.ceil(L / n);
       let lp = 0;
       teams.forEach((t) => { lp += Math.max(0, lateOf(t) - cap); });
-      return avgSpread * 4 + roleComp * 1.0 + passSpread * 0.8 + workSpread * 0.5 + tierComp * 0.4 + lp * 100;
+      // 같은 팀 금지 조합 위반
+      let apart = 0;
+      APART_PAIRS.forEach(([x, y]) => {
+        teams.forEach((t) => {
+          let hx = false, hy = false;
+          t.forEach((p) => { if (p.name === x) hx = true; else if (p.name === y) hy = true; });
+          if (hx && hy) apart++;
+        });
+      });
+      return avgSpread * 4 + roleComp * 1.0 + passSpread * 0.8 + workSpread * 0.5 + tierComp * 0.4 + lp * 100 + apart * 100;
     }
 
     // 인당 평균이 가장 평평해지도록 배분 (랜덤 재시작 + 국소 교환). 매번 다른 결과.
